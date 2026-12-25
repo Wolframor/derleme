@@ -19,7 +19,8 @@ on:
         options: [macos-26, macos-26-intel, macos-15, macos-15-intel]
         default: macos-26
 
-permissions: {}
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -40,9 +41,10 @@ jobs:
           PAKET: ${{ inputs.paket }}
           OZET: ${{ inputs.ozet }}
           KASA: ${{ secrets.PAKET_ANAHTARI }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$PAKET" =~ ^[a-z0-9]{20}$ && "$OZET" =~ ^[0-9a-f]{64}$ ]] || { echo "girdi biçimi yanlış"; exit 1; }
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/kutu" "https://github.com/$GITHUB_REPOSITORY/releases/download/paket/$PAKET"
+          for _ in 1 2 3 4 5; do gh release download paket -R "$GITHUB_REPOSITORY" -p "$PAKET" -O "$RUNNER_TEMP/kutu" --clobber && break; sleep 5; done
           echo "$OZET  $RUNNER_TEMP/kutu" | shasum -a 256 -c - >/dev/null
           python3 kasa.py ac "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar"
           mkdir is

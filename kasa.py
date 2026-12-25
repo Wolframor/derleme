@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Şifreli kutu: AES-256-CTR (openssl) ve HMAC-SHA256 (önce şifrele, sonra imzala).
 
-  KASA=<64 onaltılık hane> python3 kasa.py kapat <dosya> <kutu>
-  KASA=<64 onaltılık hane> python3 kasa.py ac    <kutu> <dosya>
+  KASA=<64 onaltılık hane> python3 kasa.py kapat <dosya> <kutu> <etiket>
+  KASA=<64 onaltılık hane> python3 kasa.py ac    <kutu> <dosya> <etiket>
 
-Kutu: "KASA1" + 32 bayt imza + openssl çıktısı (tuzu içindedir). İmza tutmadan tek bayt çözülmez. Anahtar yalnız ortamdan okunur, ekrana yazılmaz.
+Kutu: "KASA2" + 32 bayt imza + openssl çıktısı (tuzu içindedir). Etiket (ör. "gunluk:123") imzaya girer: bir kutu başkasının yerine açılmaz.
+İmza tutmadan tek bayt çözülmez. Anahtar yalnız ortamdan okunur, ekrana yazılmaz.
 """
 import hashlib
 import hmac
@@ -13,7 +14,7 @@ import shutil
 import subprocess
 import sys
 
-BAS = b"KASA1"
+BAS = b"KASA2"
 PARCA = 1 << 20
 
 
@@ -37,9 +38,14 @@ def _openssl(coz, sifre, giren, cikan):
     return subprocess.Popen(k, stdin=giren, stdout=cikan, env={**o, "KASA_SIFRE": sifre})
 
 
-def kapat(kaynak, kutu):
+def _imza(anahtar, etiket):
+    e = etiket.encode()
+    return hmac.new(anahtar, BAS + len(e).to_bytes(4, "big") + e, hashlib.sha256)
+
+
+def kapat(kaynak, kutu, etiket):
     sifre, imza = _anahtarlar()
-    h = hmac.new(imza, BAS, hashlib.sha256)
+    h = _imza(imza, etiket)
     with open(kaynak, "rb") as g, open(kutu, "wb") as c:
         c.write(BAS + bytes(32))
         p = _openssl(False, sifre, g, subprocess.PIPE)
@@ -52,9 +58,9 @@ def kapat(kaynak, kutu):
         c.write(h.digest())
 
 
-def ac(kutu, hedef):
+def ac(kutu, hedef, etiket):
     sifre, imza = _anahtarlar()
-    h = hmac.new(imza, BAS, hashlib.sha256)
+    h = _imza(imza, etiket)
     with open(kutu, "rb") as g:
         if g.read(len(BAS)) != BAS:
             sys.exit("HATA: kutu değil")
@@ -74,6 +80,6 @@ def ac(kutu, hedef):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] not in ("kapat", "ac"):
+    if len(sys.argv) != 5 or sys.argv[1] not in ("kapat", "ac"):
         sys.exit(__doc__)
-    {"kapat": kapat, "ac": ac}[sys.argv[1]](sys.argv[2], sys.argv[3])
+    {"kapat": kapat, "ac": ac}[sys.argv[1]](*sys.argv[2:])

@@ -46,7 +46,7 @@ jobs:
           [[ "$PAKET" =~ ^[a-z0-9]{20}$ && "$OZET" =~ ^[0-9a-f]{64}$ ]] || { echo "girdi biçimi yanlış"; exit 1; }
           for _ in 1 2 3 4 5; do gh release download paket -R "$GITHUB_REPOSITORY" -p "$PAKET" -O "$RUNNER_TEMP/kutu" --clobber && break; sleep 5; done
           echo "$OZET  $RUNNER_TEMP/kutu" | shasum -a 256 -c - >/dev/null
-          python3 kasa.py ac "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar"
+          python3 kasa.py ac "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar" "paket:$PAKET"
           mkdir is
           tar -xf "$RUNNER_TEMP/kutu.tar" -C is
           rm -f "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar"
@@ -69,10 +69,11 @@ jobs:
 
       - name: Ara ürünü aç
         env:
+          ARA: ${{ steps.paket.outputs.ara }}
           KASA: ${{ secrets.PAKET_ANAHTARI }}
         run: |
           if [ -f ara.kutu ]; then
-            python3 kasa.py ac ara.kutu "$RUNNER_TEMP/ara.tar" && tar -xf "$RUNNER_TEMP/ara.tar" -C is || echo "ara ürün kullanılamadı"
+            python3 kasa.py ac ara.kutu "$RUNNER_TEMP/ara.tar" "ara:$ARA" && tar -xf "$RUNNER_TEMP/ara.tar" -C is || echo "ara ürün kullanılamadı"
             rm -f ara.kutu "$RUNNER_TEMP/ara.tar"
           fi
 
@@ -101,11 +102,12 @@ jobs:
         id: ara
         if: always()
         env:
+          ARA: ${{ steps.paket.outputs.ara }}
           KASA: ${{ secrets.PAKET_ANAHTARI }}
         run: |
           if [ -s is/uzak/ara_liste ]; then
             tar -cf "$RUNNER_TEMP/ara.tar" -C is -T "$PWD/is/uzak/ara_liste"
-            python3 kasa.py kapat "$RUNNER_TEMP/ara.tar" ara.kutu
+            python3 kasa.py kapat "$RUNNER_TEMP/ara.tar" ara.kutu "ara:$ARA"
             echo "yeni=1" >> "$GITHUB_OUTPUT"
           fi
 
@@ -120,7 +122,7 @@ jobs:
         if: always()
         env:
           KASA: ${{ secrets.PAKET_ANAHTARI }}
-        run: python3 kasa.py kapat is/uzak/gunluk.txt gunluk.kutu
+        run: python3 kasa.py kapat is/uzak/gunluk.txt gunluk.kutu "gunluk:$GITHUB_RUN_ID"
 
       - name: Günlük (şifreli)
         if: always()

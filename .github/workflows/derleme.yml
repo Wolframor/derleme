@@ -1,0 +1,130 @@
+# Elle başlatılır. Şifreli paketi açar, içindeki adımları koşar. Günlük de şifreli saklanır: burada yalnız adım numaraları görünür.
+name: Derleme
+run-name: "Derleme ${{ github.run_number }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      paket:
+        description: Paket
+        required: true
+        type: string
+      ozet:
+        description: SHA-256
+        required: true
+        type: string
+      kosucu:
+        description: Makine
+        type: choice
+        options: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+        default: macos-26
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  derleme:
+    runs-on: ${{ inputs.kosucu }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Paket
+        id: paket
+        env:
+          PAKET: ${{ inputs.paket }}
+          OZET: ${{ inputs.ozet }}
+          KASA: ${{ secrets.PAKET_ANAHTARI }}
+        run: |
+          [[ "$PAKET" =~ ^[a-z0-9]{20}$ && "$OZET" =~ ^[0-9a-f]{64}$ ]] || { echo "girdi biçimi yanlış"; exit 1; }
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/kutu" "https://github.com/$GITHUB_REPOSITORY/releases/download/paket/$PAKET"
+          echo "$OZET  $RUNNER_TEMP/kutu" | shasum -a 256 -c - >/dev/null
+          python3 kasa.py ac "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar"
+          mkdir is
+          tar -xf "$RUNNER_TEMP/kutu.tar" -C is
+          rm -f "$RUNNER_TEMP/kutu" "$RUNNER_TEMP/kutu.tar"
+          cat is/uzak/ciktilar >> "$GITHUB_OUTPUT"
+
+      - name: Araçlar (önbellek)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/godot
+            ~/Library/Application Support/Godot/export_templates
+          key: arac-${{ steps.paket.outputs.arac }}
+
+      - name: Ara ürün (şifreli önbellek)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ara.kutu
+          key: ara-${{ steps.paket.outputs.ara }}-${{ github.run_id }}
+          restore-keys: ara-${{ steps.paket.outputs.ara }}-
+
+      - name: Ara ürünü aç
+        env:
+          KASA: ${{ secrets.PAKET_ANAHTARI }}
+        run: |
+          if [ -f ara.kutu ]; then
+            python3 kasa.py ac ara.kutu "$RUNNER_TEMP/ara.tar" && tar -xf "$RUNNER_TEMP/ara.tar" -C is || echo "ara ürün kullanılamadı"
+            rm -f ara.kutu "$RUNNER_TEMP/ara.tar"
+          fi
+
+      # Apple anahtarları yalnız onları isteyen adımların bulunduğu iki bölüme verilir; koşturucu sıradaki adım başka bölümünse durur.
+      - name: Bölüm 1
+        run: python3 is/uzak/kos.py
+
+      - name: Bölüm 2
+        env:
+          ASC_KEY_ID: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_KEY_ID || '' }}
+          ASC_ISSUER_ID: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_ISSUER_ID || '' }}
+          ASC_KEY_P8: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_KEY_P8 || '' }}
+        run: python3 is/uzak/kos.py --apple
+
+      - name: Bölüm 3
+        run: python3 is/uzak/kos.py
+
+      - name: Bölüm 4
+        env:
+          ASC_KEY_ID: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_KEY_ID || '' }}
+          ASC_ISSUER_ID: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_ISSUER_ID || '' }}
+          ASC_KEY_P8: ${{ steps.paket.outputs.imza == '1' && secrets.ASC_KEY_P8 || '' }}
+        run: python3 is/uzak/kos.py --apple --son
+
+      - name: Ara ürünü kapat
+        id: ara
+        if: always()
+        env:
+          KASA: ${{ secrets.PAKET_ANAHTARI }}
+        run: |
+          if [ -s is/uzak/ara_liste ]; then
+            tar -cf "$RUNNER_TEMP/ara.tar" -C is -T "$PWD/is/uzak/ara_liste"
+            python3 kasa.py kapat "$RUNNER_TEMP/ara.tar" ara.kutu
+            echo "yeni=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ara ürünü sakla
+        if: always() && steps.ara.outputs.yeni == '1'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ara.kutu
+          key: ara-${{ steps.paket.outputs.ara }}-${{ github.run_id }}
+
+      - name: Günlüğü kapat
+        if: always()
+        env:
+          KASA: ${{ secrets.PAKET_ANAHTARI }}
+        run: python3 kasa.py kapat is/uzak/gunluk.txt gunluk.kutu
+
+      - name: Günlük (şifreli)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gunluk
+          path: gunluk.kutu
+          if-no-files-found: ignore
+          retention-days: 1
